@@ -1,0 +1,74 @@
+# Databricks App — FastAPI + React monolith (app/app.py serves /api/* and the built UI in app/static).
+# Every RECON_* setting (app/backend/core/config.py) comes from bundle variables and resource references, so another
+# workspace gets its own catalog, warehouse, Lakebase project, jobs and admins. The deployer is the first bootstrap
+# admin (from the CLI identity at deploy time); more roles are granted inside the app.
+#
+# App resources (the app service principal is granted these on deploy):
+#   sql-warehouse  CAN_USE                 results reads, config publish, onboarding discovery
+#   postgres       CAN_CONNECT_AND_CREATE  Lakebase production / databricks-postgres — creates the SP's role; the SP
+#                                          creates and owns schema stryker_uc11_data_recon
+#   recon-job      CAN_MANAGE_RUN          on-demand reconciliation runs
+#   estate-job     CAN_MANAGE_RUN          "simulate next load" (admin demo control)
+# scripts/deploy.sh then grants the SP USE CATALOG / USE SCHEMA / SELECT (+ MODIFY on the framework schema for
+# publishing config) and READ VOLUME on the landing zone.
+resources:
+  apps:
+    recon_app:
+      name: ${var.app_name}
+      description: "Stryker UC11 — metadata-driven data reconciliation (Source→Landing→Bronze→Silver): results, drill-down, config with approval, onboarding, triage"
+      source_code_path: ../app
+      config:
+        command: ["python", "app.py"]
+        env:
+          - name: RECON_APP_NAME
+            value: ${var.app_name}
+          - name: RECON_WAREHOUSE_ID
+            value_from: sql-warehouse
+          - name: RECON_CATALOG
+            value: ${var.catalog}
+          - name: RECON_SCHEMA
+            value: ${var.schema}
+          - name: RECON_APP_SCHEMA
+            value: ${var.schema}
+          - name: RECON_LAKEBASE_PROJECT
+            value: ${var.lakebase_project}
+          - name: RECON_LAKEBASE_BRANCH
+            value: production
+          - name: RECON_LAKEBASE_ENDPOINT
+            value: primary
+          - name: RECON_LAKEBASE_DATABASE
+            value: databricks_postgres
+          - name: RECON_JOB_ID
+            value: ${resources.jobs.recon_run.id}
+          - name: RECON_ESTATE_JOB_ID
+            value: ${resources.jobs.estate.id}
+          - name: RECON_DASHBOARD_ID
+            value: ${resources.dashboards.recon_dashboard.id}
+          - name: RECON_PLATFORM_ADMINS
+            value: "${workspace.current_user.userName}"
+          - name: RECON_ALLOW_MUTATIONS
+            value: "true"
+          - name: RECON_POLL_INTERVAL_S
+            value: "60"
+      resources:
+        - name: sql-warehouse
+          description: Results reads, config publish, onboarding discovery
+          sql_warehouse:
+            id: ${var.warehouse_id}
+            permission: CAN_USE
+        - name: postgres
+          description: Lakebase production branch — app schema stryker_uc11_data_recon
+          postgres:
+            branch: projects/${var.lakebase_project}/branches/production
+            database: projects/${var.lakebase_project}/branches/production/databases/databricks-postgres
+            permission: CAN_CONNECT_AND_CREATE
+        - name: recon-job
+          description: On-demand reconciliation runs
+          job:
+            id: ${resources.jobs.recon_run.id}
+            permission: CAN_MANAGE_RUN
+        - name: estate-job
+          description: Simulated estate loads (demo)
+          job:
+            id: ${resources.jobs.estate.id}
+            permission: CAN_MANAGE_RUN

@@ -1,0 +1,156 @@
+# Serverless Lakeflow Jobs. PERFORMANCE_OPTIMIZED: on-demand runs are triggered from the app while a user waits for
+# the results (the daily schedule is defined but PAUSED in this demo workspace).
+resources:
+  jobs:
+    recon_run:
+      name: ${var.app_name}-run
+      description: >-
+        Metadata-driven reconciliation: validates the published config, reconciles every active dataset across
+        Source↔Landing, Landing↔Bronze, Bronze↔Silver and Source↔Silver plus Silver data quality (parallel tasks,
+        per-dataset retries), then finalizes the run, raises alerts, advances incremental watermarks and applies
+        retention. Results: ${var.catalog}.${var.schema}.recon_*.
+      tags:
+        project: stryker-uc11-data-recon
+        aidevkit_project: ai-dev-kit
+      max_concurrent_runs: 1
+      queue:
+        enabled: true
+      timeout_seconds: 3600
+      performance_target: PERFORMANCE_OPTIMIZED
+      schedule:
+        quartz_cron_expression: "0 30 6 * * ?"
+        timezone_id: UTC
+        pause_status: PAUSED
+      parameters:
+        - name: mode
+          default: auto
+        - name: datasets
+          default: "*"
+        - name: trigger_type
+          default: SCHEDULED
+        - name: requested_by
+          default: scheduler
+        - name: retention_runs
+          default: ${var.retention_runs}
+      environments:
+        - environment_key: recon
+          spec:
+            environment_version: "3"
+      tasks:
+        - task_key: prepare
+          environment_key: recon
+          max_retries: 1
+          min_retry_interval_millis: 15000
+          spark_python_task:
+            python_file: ../recon/tasks/prepare.py
+            parameters: &common
+              - --root
+              - ${workspace.file_path}
+              - --catalog
+              - ${var.catalog}
+              - --schema
+              - ${var.schema}
+              - --run-id
+              - "{{job.run_id}}"
+              - --job-id
+              - "{{job.id}}"
+              - --mode
+              - "{{job.parameters.mode}}"
+              - --datasets
+              - "{{job.parameters.datasets}}"
+              - --trigger
+              - "{{job.parameters.trigger_type}}"
+              - --requested-by
+              - "{{job.parameters.requested_by}}"
+              - --retention-runs
+              - "{{job.parameters.retention_runs}}"
+        - task_key: src_vs_landing
+          depends_on: [{task_key: prepare}]
+          environment_key: recon
+          max_retries: 1
+          min_retry_interval_millis: 15000
+          spark_python_task:
+            python_file: ../recon/tasks/run_pair.py
+            parameters: [--root, "${workspace.file_path}", --catalog, "${var.catalog}", --schema, "${var.schema}",
+                         --run-id, "{{job.run_id}}", --mode, "{{job.parameters.mode}}",
+                         --datasets, "{{job.parameters.datasets}}", --pair, SRC_LND]
+        - task_key: landing_vs_bronze
+          depends_on: [{task_key: prepare}]
+          environment_key: recon
+          max_retries: 1
+          min_retry_interval_millis: 15000
+          spark_python_task:
+            python_file: ../recon/tasks/run_pair.py
+            parameters: [--root, "${workspace.file_path}", --catalog, "${var.catalog}", --schema, "${var.schema}",
+                         --run-id, "{{job.run_id}}", --mode, "{{job.parameters.mode}}",
+                         --datasets, "{{job.parameters.datasets}}", --pair, LND_BRZ]
+        - task_key: bronze_vs_silver
+          depends_on: [{task_key: prepare}]
+          environment_key: recon
+          max_retries: 1
+          min_retry_interval_millis: 15000
+          spark_python_task:
+            python_file: ../recon/tasks/run_pair.py
+            parameters: [--root, "${workspace.file_path}", --catalog, "${var.catalog}", --schema, "${var.schema}",
+                         --run-id, "{{job.run_id}}", --mode, "{{job.parameters.mode}}",
+                         --datasets, "{{job.parameters.datasets}}", --pair, BRZ_SLV]
+        - task_key: src_vs_silver
+          depends_on: [{task_key: prepare}]
+          environment_key: recon
+          max_retries: 1
+          min_retry_interval_millis: 15000
+          spark_python_task:
+            python_file: ../recon/tasks/run_pair.py
+            parameters: [--root, "${workspace.file_path}", --catalog, "${var.catalog}", --schema, "${var.schema}",
+                         --run-id, "{{job.run_id}}", --mode, "{{job.parameters.mode}}",
+                         --datasets, "{{job.parameters.datasets}}", --pair, SRC_SLV]
+        - task_key: silver_quality
+          depends_on: [{task_key: prepare}]
+          environment_key: recon
+          max_retries: 1
+          min_retry_interval_millis: 15000
+          spark_python_task:
+            python_file: ../recon/tasks/run_pair.py
+            parameters: [--root, "${workspace.file_path}", --catalog, "${var.catalog}", --schema, "${var.schema}",
+                         --run-id, "{{job.run_id}}", --mode, "{{job.parameters.mode}}",
+                         --datasets, "{{job.parameters.datasets}}", --pair, SLV_DQ]
+        - task_key: summarize_alert
+          depends_on:
+            - task_key: src_vs_landing
+            - task_key: landing_vs_bronze
+            - task_key: bronze_vs_silver
+            - task_key: src_vs_silver
+            - task_key: silver_quality
+          run_if: ALL_DONE
+          environment_key: recon
+          max_retries: 1
+          min_retry_interval_millis: 15000
+          spark_python_task:
+            python_file: ../recon/tasks/summarize.py
+            parameters: *common
+
+    estate:
+      name: ${var.app_name}-estate
+      description: >-
+        Rebuilds the simulated Stryker estate (SAP VBAP, Salesforce Account, Oracle AR, JDE F4211, ADLS CSV/Parquet
+        drops) across Source → Landing → Bronze → Silver with labelled planted discrepancies. scenario=day1 (initial
+        load) or day2 (day1 + incremental batch, CDC delete, schema change).
+      tags:
+        project: stryker-uc11-data-recon
+        aidevkit_project: ai-dev-kit
+      max_concurrent_runs: 1
+      performance_target: PERFORMANCE_OPTIMIZED
+      parameters:
+        - name: scenario
+          default: day1
+      environments:
+        - environment_key: estate
+          spec:
+            environment_version: "3"
+      tasks:
+        - task_key: build_estate
+          environment_key: estate
+          spark_python_task:
+            python_file: ../estate/build_estate.py
+            parameters: [--root, "${workspace.file_path}", --catalog, "${var.catalog}",
+                         --scenario, "{{job.parameters.scenario}}"]

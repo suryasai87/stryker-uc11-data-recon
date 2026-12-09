@@ -1,0 +1,54 @@
+# =====================================================================================================================
+# stryker-uc11-data-recon — Declarative Automation Bundle
+#
+#   jobs       stryker-uc11-data-recon-run     the reconciliation workflow (prepare → 5 layer-pair tasks → summarize)
+#              stryker-uc11-data-recon-estate  (re)builds the simulated SAP/SFDC/Oracle/JDE/ADLS estate (day1|day2)
+#   app        stryker-uc11-data-recon         FastAPI + React monolith (config authoring, results, triage, outbox)
+#   dashboard  stryker-uc11-data-recon · Reconciliation (AI/BI)
+#
+#   scripts/deploy.sh   build UI → vendor engine into app/ → bundle deploy → app deploy → grants → verify
+# =====================================================================================================================
+bundle:
+  name: stryker_uc11_data_recon
+
+include:
+  - resources/*.yml
+
+sync:
+  include:
+    - app/recon/**
+    - app/static/**
+  exclude:
+    - frontend/node_modules/**
+    - frontend/dist/**
+    - "**/__pycache__/**"
+    - "**/.pytest_cache/**"
+    - docs/screenshots/**
+    - .venv/**
+
+variables:
+  app_name:
+    description: Databricks App name (also prefixes the jobs and the dashboard)
+    default: stryker-uc11-data-recon
+  catalog:
+    description: Unity Catalog catalog holding every stryker_uc11_* schema
+    default: serverless_stable_bico5u_catalog
+  schema:
+    description: Framework schema (published config, results, audit, alerts) — also the app's Postgres schema
+    default: stryker_uc11_data_recon
+  warehouse_id:
+    description: SQL warehouse (app reads, config publish, AI/BI dashboard)
+    default: caa78c73ee203340
+  lakebase_project:
+    description: Lakebase autoscale project (shared; the app owns its own schema on branch production)
+    default: stryker-demo
+  retention_runs:
+    description: Runs kept at check/sample grain (recon_run keeps the full history)
+    default: "3"
+
+targets:
+  dev:
+    default: true
+    workspace:
+      host: https://fevm-serverless-stable-bico5u.cloud.databricks.com
+      root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}

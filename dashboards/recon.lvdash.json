@@ -1,0 +1,1487 @@
+{
+ "datasets": [
+  {
+   "name": "ds_runs",
+   "displayName": "Run history",
+   "queryLines": [
+    "SELECT run_id, started_at, ended_at, status, result, trigger_type, mode, config_version, checks, n_pass, n_warning, n_fail, n_error, n_expected, pass_rate_pct / 100.0 AS pass_rate FROM v_run_trend WHERE status <> 'RUNNING' ORDER BY started_at "
+   ]
+  },
+  {
+   "name": "ds_latest",
+   "displayName": "Latest run \u2014 checks",
+   "queryLines": [
+    "SELECT c.run_id, c.dataset_id, c.system_id, c.layer_pair, c.check_type, c.status, c.severity, c.classification, c.observed, c.root_cause, c.left_count, c.right_count, c.unexplained_diff, CASE WHEN c.status = 'FAIL' THEN 1 ELSE 0 END AS is_fail, CASE WHEN c.status = 'WARNING' THEN 1 ELSE 0 END AS is_warning, CASE WHEN c.status = 'PASS' THEN 1 ELSE 0 END AS is_pass, CASE WHEN c.classification = 'EXPECTED_DIFFERENCE' THEN 1 ELSE 0 END AS is_expected FROM v_check_result c WHERE c.run_id = (SELECT run_id FROM recon_run WHERE status <> 'RUNNING' ORDER BY started_at DESC LIMIT 1) "
+   ]
+  },
+  {
+   "name": "ds_counts",
+   "displayName": "Layer record counts (latest run)",
+   "queryLines": [
+    "SELECT dataset_id, system_id, layer, layer_order, rows FROM (SELECT dataset_id, system_id, stack(4, '1 Source', 1, source_rows, '2 Landing', 2, landing_rows, '3 Bronze', 3, bronze_rows, '4 Silver', 4, silver_rows) AS (layer, layer_order, rows) FROM v_layer_counts WHERE run_id = (SELECT run_id FROM recon_run WHERE status <> 'RUNNING' ORDER BY started_at DESC LIMIT 1)) ORDER BY dataset_id, layer_order "
+   ]
+  },
+  {
+   "name": "ds_count_table",
+   "displayName": "Count reconciliation (latest run)",
+   "queryLines": [
+    "SELECT dataset_id, system_id, window_kind, source_rows, landing_rows, bronze_rows, silver_rows, src_lnd_unexplained, lnd_brz_unexplained, brz_slv_unexplained, src_slv_unexplained FROM v_layer_counts WHERE run_id = (SELECT run_id FROM recon_run WHERE status <> 'RUNNING' ORDER BY started_at DESC LIMIT 1) ORDER BY dataset_id "
+   ]
+  },
+  {
+   "name": "ds_findings",
+   "displayName": "Schema & data-type differences (latest run)",
+   "queryLines": [
+    "SELECT dataset_id, system_id, layer_pair, check_type, column_name, finding, level, object_name, left_value AS expected, right_value AS actual, detail FROM v_findings WHERE run_id = (SELECT run_id FROM recon_run WHERE status <> 'RUNNING' ORDER BY started_at DESC LIMIT 1) AND check_type IN ('SCHEMA', 'DATA_TYPE') AND level IN ('WARNING', 'FAIL', 'EXPECTED') ORDER BY dataset_id, layer_pair "
+   ]
+  },
+  {
+   "name": "ds_dupes",
+   "displayName": "Silver duplicates (latest run)",
+   "queryLines": [
+    "SELECT dataset_id, system_id, check_type, rule_id, status, get_json_object(metrics_json, '$.key_type') AS key_type, CAST(get_json_object(metrics_json, '$.duplicate_groups') AS INT) AS duplicate_groups, CAST(get_json_object(metrics_json, '$.surplus_rows') AS INT) AS surplus_rows, root_cause FROM v_check_result WHERE run_id = (SELECT run_id FROM recon_run WHERE status <> 'RUNNING' ORDER BY started_at DESC LIMIT 1) AND check_type IN ('DUPLICATE_EXACT', 'DUPLICATE_KEY') ORDER BY surplus_rows DESC, dataset_id "
+   ]
+  },
+  {
+   "name": "ds_records",
+   "displayName": "Missing & mismatched records (latest run)",
+   "queryLines": [
+    "SELECT dataset_id, system_id, layer_pair, check_type, status, CAST(coalesce(get_json_object(metrics_json, '$.missing_count'), '0') AS INT) AS missing, CAST(coalesce(get_json_object(metrics_json, '$.extra_count'), '0') AS INT) AS additional, CAST(coalesce(get_json_object(metrics_json, '$.rejected_count'), '0') AS INT) AS rejected, CAST(coalesce(get_json_object(metrics_json, '$.mismatched_rows'), '0') AS INT) AS mismatched FROM v_check_result WHERE run_id = (SELECT run_id FROM recon_run WHERE status <> 'RUNNING' ORDER BY started_at DESC LIMIT 1) AND check_type IN ('KEY_RECON', 'COLUMN_VALUE', 'HASH_RECON') ORDER BY dataset_id, layer_pair, check_type "
+   ]
+  },
+  {
+   "name": "ds_failures",
+   "displayName": "Failed validations & exceptions (latest run)",
+   "queryLines": [
+    "SELECT dataset_id, system_id, layer_pair, check_type, status, severity, observed, root_cause FROM v_check_result WHERE run_id = (SELECT run_id FROM recon_run WHERE status <> 'RUNNING' ORDER BY started_at DESC LIMIT 1) AND status IN ('FAIL', 'ERROR', 'WARNING') ORDER BY CASE status WHEN 'ERROR' THEN 0 WHEN 'FAIL' THEN 1 ELSE 2 END, dataset_id, layer_pair "
+   ]
+  },
+  {
+   "name": "ds_samples",
+   "displayName": "Record-level samples (latest run)",
+   "queryLines": [
+    "SELECT dataset_id, layer_pair, check_type, issue, record_key, column_name, left_value, right_value, batch_id FROM v_failure_samples WHERE run_id = (SELECT run_id FROM recon_run WHERE status <> 'RUNNING' ORDER BY started_at DESC LIMIT 1) ORDER BY dataset_id, layer_pair, check_type "
+   ]
+  },
+  {
+   "name": "ds_last_success",
+   "displayName": "Last successful reconciliation",
+   "queryLines": [
+    "SELECT CASE WHEN scope = 'RUN' THEN 'All datasets (last completed run)' ELSE dataset_id END AS scope, last_success_at FROM v_last_success ORDER BY scope "
+   ]
+  }
+ ],
+ "pages": [
+  {
+   "name": "overview",
+   "displayName": "Overview",
+   "pageType": "PAGE_TYPE_CANVAS",
+   "layoutVersion": "GRID_V1",
+   "layout": [
+    {
+     "widget": {
+      "name": "title",
+      "multilineTextboxSpec": {
+       "lines": [
+        "## Stryker UC11 \u00b7 Data reconciliation\n",
+        "\n",
+        "Source \u2192 Landing \u2192 Bronze \u2192 Silver for SAP, Salesforce, Oracle EBS, JD Edwards and ADLS files. Counters and tables show the **latest completed run**; the trend covers every run."
+       ]
+      }
+     },
+     "position": {
+      "x": 0,
+      "y": 0,
+      "width": 9,
+      "height": 2
+     }
+    },
+    {
+     "widget": {
+      "name": "filter_system",
+      "queries": [
+       {
+        "name": "f_ds_latest",
+        "query": {
+         "datasetName": "ds_latest",
+         "fields": [
+          {
+           "name": "system_id",
+           "expression": "`system_id`"
+          }
+         ],
+         "disaggregated": false
+        }
+       },
+       {
+        "name": "f_ds_counts",
+        "query": {
+         "datasetName": "ds_counts",
+         "fields": [
+          {
+           "name": "system_id",
+           "expression": "`system_id`"
+          }
+         ],
+         "disaggregated": false
+        }
+       },
+       {
+        "name": "f_ds_count_table",
+        "query": {
+         "datasetName": "ds_count_table",
+         "fields": [
+          {
+           "name": "system_id",
+           "expression": "`system_id`"
+          }
+         ],
+         "disaggregated": false
+        }
+       },
+       {
+        "name": "f_ds_failures",
+        "query": {
+         "datasetName": "ds_failures",
+         "fields": [
+          {
+           "name": "system_id",
+           "expression": "`system_id`"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "filter-multi-select",
+       "encodings": {
+        "fields": [
+         {
+          "fieldName": "system_id",
+          "displayName": "Source system",
+          "queryName": "f_ds_latest"
+         },
+         {
+          "fieldName": "system_id",
+          "displayName": "Source system",
+          "queryName": "f_ds_counts"
+         },
+         {
+          "fieldName": "system_id",
+          "displayName": "Source system",
+          "queryName": "f_ds_count_table"
+         },
+         {
+          "fieldName": "system_id",
+          "displayName": "Source system",
+          "queryName": "f_ds_failures"
+         }
+        ]
+       },
+       "frame": {
+        "showTitle": true,
+        "title": "Source system"
+       }
+      }
+     },
+     "position": {
+      "x": 9,
+      "y": 0,
+      "width": 3,
+      "height": 2
+     }
+    },
+    {
+     "widget": {
+      "name": "kpi_fail",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "ds_latest",
+         "fields": [
+          {
+           "name": "sum(is_fail)",
+           "expression": "SUM(`is_fail`)"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "counter",
+       "encodings": {
+        "value": {
+         "fieldName": "sum(is_fail)",
+         "displayName": "Failed checks"
+        }
+       },
+       "frame": {
+        "showTitle": true,
+        "title": "Failed checks",
+        "description": "Latest run",
+        "showDescription": true
+       }
+      }
+     },
+     "position": {
+      "x": 0,
+      "y": 2,
+      "width": 3,
+      "height": 3
+     }
+    },
+    {
+     "widget": {
+      "name": "kpi_warn",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "ds_latest",
+         "fields": [
+          {
+           "name": "sum(is_warning)",
+           "expression": "SUM(`is_warning`)"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "counter",
+       "encodings": {
+        "value": {
+         "fieldName": "sum(is_warning)",
+         "displayName": "Warnings"
+        }
+       },
+       "frame": {
+        "showTitle": true,
+        "title": "Warnings",
+        "description": "Latest run",
+        "showDescription": true
+       }
+      }
+     },
+     "position": {
+      "x": 3,
+      "y": 2,
+      "width": 3,
+      "height": 3
+     }
+    },
+    {
+     "widget": {
+      "name": "kpi_pass",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "ds_latest",
+         "fields": [
+          {
+           "name": "sum(is_pass)",
+           "expression": "SUM(`is_pass`)"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "counter",
+       "encodings": {
+        "value": {
+         "fieldName": "sum(is_pass)",
+         "displayName": "Passed checks"
+        }
+       },
+       "frame": {
+        "showTitle": true,
+        "title": "Passed checks",
+        "description": "Latest run",
+        "showDescription": true
+       }
+      }
+     },
+     "position": {
+      "x": 6,
+      "y": 2,
+      "width": 3,
+      "height": 3
+     }
+    },
+    {
+     "widget": {
+      "name": "kpi_expected",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "ds_latest",
+         "fields": [
+          {
+           "name": "sum(is_expected)",
+           "expression": "SUM(`is_expected`)"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "counter",
+       "encodings": {
+        "value": {
+         "fieldName": "sum(is_expected)",
+         "displayName": "Expected differences"
+        }
+       },
+       "frame": {
+        "showTitle": true,
+        "title": "Expected differences",
+        "description": "Legitimate differences explained by rules",
+        "showDescription": true
+       }
+      }
+     },
+     "position": {
+      "x": 9,
+      "y": 2,
+      "width": 3,
+      "height": 3
+     }
+    },
+    {
+     "widget": {
+      "name": "status_by_source",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "ds_latest",
+         "fields": [
+          {
+           "name": "system_id",
+           "expression": "`system_id`"
+          },
+          {
+           "name": "count(check_type)",
+           "expression": "COUNT(`check_type`)"
+          },
+          {
+           "name": "status",
+           "expression": "`status`"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 3,
+       "widgetType": "bar",
+       "encodings": {
+        "x": {
+         "fieldName": "system_id",
+         "scale": {
+          "type": "categorical"
+         },
+         "displayName": "Source system"
+        },
+        "y": {
+         "fieldName": "count(check_type)",
+         "scale": {
+          "type": "quantitative"
+         },
+         "displayName": "Checks"
+        },
+        "color": {
+         "fieldName": "status",
+         "scale": {
+          "type": "categorical",
+          "mappings": [
+           {
+            "value": "PASS",
+            "color": "#3FB68B"
+           },
+           {
+            "value": "WARNING",
+            "color": "#F2B33D"
+           },
+           {
+            "value": "FAIL",
+            "color": "#E5534B"
+           },
+           {
+            "value": "ERROR",
+            "color": "#9B59B6"
+           },
+           {
+            "value": "SKIPPED",
+            "color": "#8C959F"
+           }
+          ]
+         },
+         "displayName": "Status"
+        }
+       },
+       "frame": {
+        "showTitle": true,
+        "title": "Check status by source system"
+       }
+      }
+     },
+     "position": {
+      "x": 0,
+      "y": 5,
+      "width": 6,
+      "height": 6
+     }
+    },
+    {
+     "widget": {
+      "name": "status_by_pair",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "ds_latest",
+         "fields": [
+          {
+           "name": "layer_pair",
+           "expression": "`layer_pair`"
+          },
+          {
+           "name": "count(check_type)",
+           "expression": "COUNT(`check_type`)"
+          },
+          {
+           "name": "status",
+           "expression": "`status`"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 3,
+       "widgetType": "bar",
+       "encodings": {
+        "x": {
+         "fieldName": "layer_pair",
+         "scale": {
+          "type": "categorical"
+         },
+         "displayName": "Layer pair"
+        },
+        "y": {
+         "fieldName": "count(check_type)",
+         "scale": {
+          "type": "quantitative"
+         },
+         "displayName": "Checks"
+        },
+        "color": {
+         "fieldName": "status",
+         "scale": {
+          "type": "categorical",
+          "mappings": [
+           {
+            "value": "PASS",
+            "color": "#3FB68B"
+           },
+           {
+            "value": "WARNING",
+            "color": "#F2B33D"
+           },
+           {
+            "value": "FAIL",
+            "color": "#E5534B"
+           },
+           {
+            "value": "ERROR",
+            "color": "#9B59B6"
+           },
+           {
+            "value": "SKIPPED",
+            "color": "#8C959F"
+           }
+          ]
+         },
+         "displayName": "Status"
+        }
+       },
+       "frame": {
+        "showTitle": true,
+        "title": "Check status by layer pair"
+       }
+      }
+     },
+     "position": {
+      "x": 6,
+      "y": 5,
+      "width": 6,
+      "height": 6
+     }
+    },
+    {
+     "widget": {
+      "name": "layer_counts",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "ds_counts",
+         "fields": [
+          {
+           "name": "dataset_id",
+           "expression": "`dataset_id`"
+          },
+          {
+           "name": "sum(rows)",
+           "expression": "SUM(`rows`)"
+          },
+          {
+           "name": "layer",
+           "expression": "`layer`"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 3,
+       "widgetType": "bar",
+       "encodings": {
+        "x": {
+         "fieldName": "dataset_id",
+         "scale": {
+          "type": "categorical"
+         },
+         "displayName": "Dataset"
+        },
+        "y": {
+         "fieldName": "sum(rows)",
+         "scale": {
+          "type": "quantitative"
+         },
+         "displayName": "Rows"
+        },
+        "color": {
+         "fieldName": "layer",
+         "scale": {
+          "type": "categorical"
+         },
+         "displayName": "Layer"
+        }
+       },
+       "frame": {
+        "showTitle": true,
+        "title": "Record counts across Source, Landing, Bronze, Silver"
+       },
+       "mark": {
+        "layout": "group"
+       }
+      }
+     },
+     "position": {
+      "x": 0,
+      "y": 11,
+      "width": 12,
+      "height": 6
+     }
+    },
+    {
+     "widget": {
+      "name": "count_table",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "ds_count_table",
+         "fields": [
+          {
+           "name": "dataset_id",
+           "expression": "`dataset_id`"
+          },
+          {
+           "name": "window_kind",
+           "expression": "`window_kind`"
+          },
+          {
+           "name": "source_rows",
+           "expression": "`source_rows`"
+          },
+          {
+           "name": "landing_rows",
+           "expression": "`landing_rows`"
+          },
+          {
+           "name": "bronze_rows",
+           "expression": "`bronze_rows`"
+          },
+          {
+           "name": "silver_rows",
+           "expression": "`silver_rows`"
+          },
+          {
+           "name": "src_lnd_unexplained",
+           "expression": "`src_lnd_unexplained`"
+          },
+          {
+           "name": "lnd_brz_unexplained",
+           "expression": "`lnd_brz_unexplained`"
+          },
+          {
+           "name": "brz_slv_unexplained",
+           "expression": "`brz_slv_unexplained`"
+          },
+          {
+           "name": "src_slv_unexplained",
+           "expression": "`src_slv_unexplained`"
+          }
+         ],
+         "disaggregated": true
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "table",
+       "encodings": {
+        "columns": [
+         {
+          "fieldName": "dataset_id",
+          "displayName": "Dataset"
+         },
+         {
+          "fieldName": "window_kind",
+          "displayName": "Window"
+         },
+         {
+          "fieldName": "source_rows",
+          "displayName": "Source"
+         },
+         {
+          "fieldName": "landing_rows",
+          "displayName": "Landing"
+         },
+         {
+          "fieldName": "bronze_rows",
+          "displayName": "Bronze"
+         },
+         {
+          "fieldName": "silver_rows",
+          "displayName": "Silver"
+         },
+         {
+          "fieldName": "src_lnd_unexplained",
+          "displayName": "Src\u2194Lnd"
+         },
+         {
+          "fieldName": "lnd_brz_unexplained",
+          "displayName": "Lnd\u2194Brz"
+         },
+         {
+          "fieldName": "brz_slv_unexplained",
+          "displayName": "Brz\u2194Slv"
+         },
+         {
+          "fieldName": "src_slv_unexplained",
+          "displayName": "Src\u2194Slv"
+         }
+        ]
+       },
+       "frame": {
+        "showTitle": true,
+        "title": "Count mismatches between layers (unexplained = actual \u2212 expected after rules)"
+       }
+      }
+     },
+     "position": {
+      "x": 0,
+      "y": 17,
+      "width": 12,
+      "height": 5
+     }
+    },
+    {
+     "widget": {
+      "name": "trend",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "ds_runs",
+         "fields": [
+          {
+           "name": "started_at",
+           "expression": "`started_at`"
+          },
+          {
+           "name": "sum(n_pass)",
+           "expression": "SUM(`n_pass`)"
+          },
+          {
+           "name": "sum(n_warning)",
+           "expression": "SUM(`n_warning`)"
+          },
+          {
+           "name": "sum(n_fail)",
+           "expression": "SUM(`n_fail`)"
+          },
+          {
+           "name": "sum(n_error)",
+           "expression": "SUM(`n_error`)"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 3,
+       "widgetType": "bar",
+       "encodings": {
+        "x": {
+         "fieldName": "started_at",
+         "scale": {
+          "type": "categorical"
+         },
+         "displayName": "Run started"
+        },
+        "y": {
+         "scale": {
+          "type": "quantitative"
+         },
+         "fields": [
+          {
+           "fieldName": "sum(n_pass)",
+           "displayName": "Pass"
+          },
+          {
+           "fieldName": "sum(n_warning)",
+           "displayName": "Warning"
+          },
+          {
+           "fieldName": "sum(n_fail)",
+           "displayName": "Fail"
+          },
+          {
+           "fieldName": "sum(n_error)",
+           "displayName": "Error"
+          }
+         ]
+        }
+       },
+       "frame": {
+        "showTitle": true,
+        "title": "Historical reconciliation trend (checks per run)"
+       }
+      }
+     },
+     "position": {
+      "x": 0,
+      "y": 22,
+      "width": 8,
+      "height": 6
+     }
+    },
+    {
+     "widget": {
+      "name": "last_success",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "ds_last_success",
+         "fields": [
+          {
+           "name": "scope",
+           "expression": "`scope`"
+          },
+          {
+           "name": "last_success_at",
+           "expression": "`last_success_at`"
+          }
+         ],
+         "disaggregated": true
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "table",
+       "encodings": {
+        "columns": [
+         {
+          "fieldName": "scope",
+          "displayName": "Scope"
+         },
+         {
+          "fieldName": "last_success_at",
+          "displayName": "Last success (UTC)"
+         }
+        ]
+       },
+       "frame": {
+        "showTitle": true,
+        "title": "Last successful reconciliation"
+       }
+      }
+     },
+     "position": {
+      "x": 8,
+      "y": 22,
+      "width": 4,
+      "height": 6
+     }
+    },
+    {
+     "widget": {
+      "name": "failures",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "ds_failures",
+         "fields": [
+          {
+           "name": "dataset_id",
+           "expression": "`dataset_id`"
+          },
+          {
+           "name": "layer_pair",
+           "expression": "`layer_pair`"
+          },
+          {
+           "name": "check_type",
+           "expression": "`check_type`"
+          },
+          {
+           "name": "status",
+           "expression": "`status`"
+          },
+          {
+           "name": "severity",
+           "expression": "`severity`"
+          },
+          {
+           "name": "observed",
+           "expression": "`observed`"
+          },
+          {
+           "name": "root_cause",
+           "expression": "`root_cause`"
+          }
+         ],
+         "disaggregated": true
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "table",
+       "encodings": {
+        "columns": [
+         {
+          "fieldName": "dataset_id",
+          "displayName": "Dataset"
+         },
+         {
+          "fieldName": "layer_pair",
+          "displayName": "Pair"
+         },
+         {
+          "fieldName": "check_type",
+          "displayName": "Check"
+         },
+         {
+          "fieldName": "status",
+          "displayName": "Status"
+         },
+         {
+          "fieldName": "severity",
+          "displayName": "Severity"
+         },
+         {
+          "fieldName": "observed",
+          "displayName": "Observed"
+         },
+         {
+          "fieldName": "root_cause",
+          "displayName": "Root cause"
+         }
+        ]
+       },
+       "frame": {
+        "showTitle": true,
+        "title": "Failed validations & exception details"
+       }
+      }
+     },
+     "position": {
+      "x": 0,
+      "y": 28,
+      "width": 12,
+      "height": 8
+     }
+    }
+   ]
+  },
+  {
+   "name": "drilldown",
+   "displayName": "Drill-down",
+   "pageType": "PAGE_TYPE_CANVAS",
+   "layoutVersion": "GRID_V1",
+   "layout": [
+    {
+     "widget": {
+      "name": "drill_title",
+      "multilineTextboxSpec": {
+       "lines": [
+        "## Drill-down\n",
+        "\n",
+        "Schema/type differences (column level), Silver duplicates, missing and mismatched records, and record-level samples."
+       ]
+      }
+     },
+     "position": {
+      "x": 0,
+      "y": 0,
+      "width": 12,
+      "height": 2
+     }
+    },
+    {
+     "widget": {
+      "name": "findings",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "ds_findings",
+         "fields": [
+          {
+           "name": "dataset_id",
+           "expression": "`dataset_id`"
+          },
+          {
+           "name": "layer_pair",
+           "expression": "`layer_pair`"
+          },
+          {
+           "name": "check_type",
+           "expression": "`check_type`"
+          },
+          {
+           "name": "column_name",
+           "expression": "`column_name`"
+          },
+          {
+           "name": "finding",
+           "expression": "`finding`"
+          },
+          {
+           "name": "level",
+           "expression": "`level`"
+          },
+          {
+           "name": "expected",
+           "expression": "`expected`"
+          },
+          {
+           "name": "actual",
+           "expression": "`actual`"
+          },
+          {
+           "name": "object_name",
+           "expression": "`object_name`"
+          }
+         ],
+         "disaggregated": true
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "table",
+       "encodings": {
+        "columns": [
+         {
+          "fieldName": "dataset_id",
+          "displayName": "Dataset"
+         },
+         {
+          "fieldName": "layer_pair",
+          "displayName": "Pair"
+         },
+         {
+          "fieldName": "check_type",
+          "displayName": "Check"
+         },
+         {
+          "fieldName": "column_name",
+          "displayName": "Column"
+         },
+         {
+          "fieldName": "finding",
+          "displayName": "Finding"
+         },
+         {
+          "fieldName": "level",
+          "displayName": "Level"
+         },
+         {
+          "fieldName": "expected",
+          "displayName": "Expected"
+         },
+         {
+          "fieldName": "actual",
+          "displayName": "Actual"
+         },
+         {
+          "fieldName": "object_name",
+          "displayName": "Object"
+         }
+        ]
+       },
+       "frame": {
+        "showTitle": true,
+        "title": "Schema & data-type mismatches (column level)"
+       }
+      }
+     },
+     "position": {
+      "x": 0,
+      "y": 2,
+      "width": 12,
+      "height": 6
+     }
+    },
+    {
+     "widget": {
+      "name": "dupes",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "ds_dupes",
+         "fields": [
+          {
+           "name": "dataset_id",
+           "expression": "`dataset_id`"
+          },
+          {
+           "name": "check_type",
+           "expression": "`check_type`"
+          },
+          {
+           "name": "key_type",
+           "expression": "`key_type`"
+          },
+          {
+           "name": "status",
+           "expression": "`status`"
+          },
+          {
+           "name": "duplicate_groups",
+           "expression": "`duplicate_groups`"
+          },
+          {
+           "name": "surplus_rows",
+           "expression": "`surplus_rows`"
+          },
+          {
+           "name": "root_cause",
+           "expression": "`root_cause`"
+          }
+         ],
+         "disaggregated": true
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "table",
+       "encodings": {
+        "columns": [
+         {
+          "fieldName": "dataset_id",
+          "displayName": "Dataset"
+         },
+         {
+          "fieldName": "check_type",
+          "displayName": "Check"
+         },
+         {
+          "fieldName": "key_type",
+          "displayName": "Key"
+         },
+         {
+          "fieldName": "status",
+          "displayName": "Status"
+         },
+         {
+          "fieldName": "duplicate_groups",
+          "displayName": "Groups"
+         },
+         {
+          "fieldName": "surplus_rows",
+          "displayName": "Surplus rows"
+         },
+         {
+          "fieldName": "root_cause",
+          "displayName": "Root cause"
+         }
+        ]
+       },
+       "frame": {
+        "showTitle": true,
+        "title": "Duplicate records in Silver"
+       }
+      }
+     },
+     "position": {
+      "x": 0,
+      "y": 8,
+      "width": 12,
+      "height": 6
+     }
+    },
+    {
+     "widget": {
+      "name": "records_bar",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "ds_records",
+         "fields": [
+          {
+           "name": "dataset_id",
+           "expression": "`dataset_id`"
+          },
+          {
+           "name": "sum(missing)",
+           "expression": "SUM(`missing`)"
+          },
+          {
+           "name": "sum(additional)",
+           "expression": "SUM(`additional`)"
+          },
+          {
+           "name": "sum(rejected)",
+           "expression": "SUM(`rejected`)"
+          },
+          {
+           "name": "sum(mismatched)",
+           "expression": "SUM(`mismatched`)"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 3,
+       "widgetType": "bar",
+       "encodings": {
+        "x": {
+         "fieldName": "dataset_id",
+         "scale": {
+          "type": "categorical"
+         },
+         "displayName": "Dataset"
+        },
+        "y": {
+         "scale": {
+          "type": "quantitative"
+         },
+         "fields": [
+          {
+           "fieldName": "sum(missing)",
+           "displayName": "Missing"
+          },
+          {
+           "fieldName": "sum(additional)",
+           "displayName": "Additional"
+          },
+          {
+           "fieldName": "sum(rejected)",
+           "displayName": "Rejected"
+          },
+          {
+           "fieldName": "sum(mismatched)",
+           "displayName": "Mismatched"
+          }
+         ]
+        }
+       },
+       "frame": {
+        "showTitle": true,
+        "title": "Missing / additional / rejected / mismatched records"
+       }
+      }
+     },
+     "position": {
+      "x": 0,
+      "y": 14,
+      "width": 6,
+      "height": 6
+     }
+    },
+    {
+     "widget": {
+      "name": "records",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "ds_records",
+         "fields": [
+          {
+           "name": "dataset_id",
+           "expression": "`dataset_id`"
+          },
+          {
+           "name": "layer_pair",
+           "expression": "`layer_pair`"
+          },
+          {
+           "name": "check_type",
+           "expression": "`check_type`"
+          },
+          {
+           "name": "status",
+           "expression": "`status`"
+          },
+          {
+           "name": "missing",
+           "expression": "`missing`"
+          },
+          {
+           "name": "additional",
+           "expression": "`additional`"
+          },
+          {
+           "name": "rejected",
+           "expression": "`rejected`"
+          },
+          {
+           "name": "mismatched",
+           "expression": "`mismatched`"
+          }
+         ],
+         "disaggregated": true
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "table",
+       "encodings": {
+        "columns": [
+         {
+          "fieldName": "dataset_id",
+          "displayName": "Dataset"
+         },
+         {
+          "fieldName": "layer_pair",
+          "displayName": "Pair"
+         },
+         {
+          "fieldName": "check_type",
+          "displayName": "Check"
+         },
+         {
+          "fieldName": "status",
+          "displayName": "Status"
+         },
+         {
+          "fieldName": "missing",
+          "displayName": "Missing"
+         },
+         {
+          "fieldName": "additional",
+          "displayName": "Additional"
+         },
+         {
+          "fieldName": "rejected",
+          "displayName": "Rejected"
+         },
+         {
+          "fieldName": "mismatched",
+          "displayName": "Mismatched"
+         }
+        ]
+       },
+       "frame": {
+        "showTitle": true,
+        "title": "Missing and mismatched records by check"
+       }
+      }
+     },
+     "position": {
+      "x": 6,
+      "y": 14,
+      "width": 6,
+      "height": 6
+     }
+    },
+    {
+     "widget": {
+      "name": "samples",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "ds_samples",
+         "fields": [
+          {
+           "name": "dataset_id",
+           "expression": "`dataset_id`"
+          },
+          {
+           "name": "layer_pair",
+           "expression": "`layer_pair`"
+          },
+          {
+           "name": "check_type",
+           "expression": "`check_type`"
+          },
+          {
+           "name": "issue",
+           "expression": "`issue`"
+          },
+          {
+           "name": "record_key",
+           "expression": "`record_key`"
+          },
+          {
+           "name": "column_name",
+           "expression": "`column_name`"
+          },
+          {
+           "name": "left_value",
+           "expression": "`left_value`"
+          },
+          {
+           "name": "right_value",
+           "expression": "`right_value`"
+          },
+          {
+           "name": "batch_id",
+           "expression": "`batch_id`"
+          }
+         ],
+         "disaggregated": true
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "table",
+       "encodings": {
+        "columns": [
+         {
+          "fieldName": "dataset_id",
+          "displayName": "Dataset"
+         },
+         {
+          "fieldName": "layer_pair",
+          "displayName": "Pair"
+         },
+         {
+          "fieldName": "check_type",
+          "displayName": "Check"
+         },
+         {
+          "fieldName": "issue",
+          "displayName": "Issue"
+         },
+         {
+          "fieldName": "record_key",
+          "displayName": "Record key"
+         },
+         {
+          "fieldName": "column_name",
+          "displayName": "Column"
+         },
+         {
+          "fieldName": "left_value",
+          "displayName": "Left"
+         },
+         {
+          "fieldName": "right_value",
+          "displayName": "Right"
+         },
+         {
+          "fieldName": "batch_id",
+          "displayName": "Batch"
+         }
+        ]
+       },
+       "frame": {
+        "showTitle": true,
+        "title": "Record-level samples"
+       }
+      }
+     },
+     "position": {
+      "x": 0,
+      "y": 20,
+      "width": 12,
+      "height": 8
+     }
+    }
+   ]
+  }
+ ],
+ "uiSettings": {
+  "theme": {
+   "canvasBackgroundColor": {
+    "light": "#F7F8FA",
+    "dark": "#0B1722"
+   },
+   "widgetBackgroundColor": {
+    "light": "#FFFFFF",
+    "dark": "#10202E"
+   },
+   "widgetBorderColor": {
+    "light": "#FFFFFF",
+    "dark": "#10202E"
+   },
+   "fontColor": {
+    "light": "#11171C",
+    "dark": "#E8ECF0"
+   },
+   "selectionColor": {
+    "light": "#2272B4",
+    "dark": "#8ACAFF"
+   },
+   "visualizationColors": [
+    "#0072B2",
+    "#E69F00",
+    "#009E73",
+    "#CC79A7",
+    "#D55E00",
+    "#56B4E9",
+    "#F0E442"
+   ],
+   "widgetHeaderAlignment": "LEFT"
+  }
+ }
+}

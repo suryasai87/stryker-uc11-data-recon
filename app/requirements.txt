@@ -1,0 +1,6 @@
+# Databricks Apps runtime: Python 3.11 (fastapi / uvicorn are preinstalled, pinned here for reproducibility).
+fastapi==0.165.1
+uvicorn[standard]==0.55.0
+databricks-sdk==0.173.0
+psycopg[binary]==3.2.13
+psycopg-pool==3.2.8

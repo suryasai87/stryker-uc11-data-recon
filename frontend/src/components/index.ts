@@ -1,0 +1,25 @@
+// Shared components — import from "../../components" in pages.
+export { Card } from "./Card";
+export { DataTable } from "./DataTable";
+export type { Column } from "./DataTable";
+export { EmptyState } from "./EmptyState";
+export { ErrorBoundary } from "./ErrorBoundary";
+export { ErrorState } from "./ErrorState";
+export { Field, INPUT, SELECT, SelectInput, TextArea, TextInput } from "./Field";
+export { default as FlowDiagram } from "./FlowDiagram";
+export type { FlowEdge, FlowNode } from "./FlowDiagram";
+export { KpiTile } from "./KpiTile";
+export { Modal, SideDrawer } from "./Overlay";
+export { PageHeader } from "./PageHeader";
+export { MIN_REASON, ReasonDialog } from "./ReasonDialog";
+export { Skeleton, SkeletonCard, SkeletonTiles } from "./Skeleton";
+export { SourcePill } from "./SourcePill";
+export type { SourceMeta } from "./SourcePill";
+export { StatusChip, TONE_BG, TONE_CLASS, TONE_TEXT } from "./StatusChip";
+export type { Tone } from "./StatusChip";
+export { Tabs } from "./Tabs";
+export type { TabDef } from "./Tabs";
+export { Tooltip } from "./Tooltip";
+export { Button, FilterChip, Segmented } from "./ui";
+export { AXIS, GRID, SERIES, TOOLTIP } from "./chartTheme";
+export { Badge, Timeline, KeyVal, Mono } from "./recon";
